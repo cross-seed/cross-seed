@@ -513,7 +513,8 @@ qBittorrent reports `Failed to retrieve torrent after adding`, and libtorrent
 reports `a piece layer is invalid`. Torrents without `piece layers` (v1
 torrents) are not affected.
 
-The fix is in `7.0.0-23` and later. It is not in `6.13.9`.
+The fix is in `7.0.0-23` and later. It is not in `6.13.10` or earlier v6
+releases.
 
 Updating only fixes the files written from then on. An invalid `.torrent` that
 is already in `torrent_cache`, or in your [`outputDir`](./options.md#outputdir),
