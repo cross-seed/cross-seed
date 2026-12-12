@@ -91,10 +91,14 @@ export async function runRecoveryScenario(report = () => {}) {
 		assert.deepEqual((await env.trpc("settings.get")).config.linkDirs, [
 			env.dataDir,
 		]);
-		assert.equal(
-			(await env.trpc("health.get")).problems[0].id,
-			"daemon:recovery",
-		);
+		const health = await env.trpc("health.get");
+		assert.equal(health.problems[0].id, "daemon:recovery");
+		assert.ok(health.diagnostics.db.pageSize > 0);
+		const sidebar = await env.trpc("health.get", {
+			includeDatabase: false,
+		});
+		assert.deepEqual(sidebar.problems, health.problems);
+		assert.equal(sidebar.diagnostics.db, null);
 		for (const path of ["announce", "webhook", "job"]) {
 			const response = await env.request(`/api/${path}`, {
 				method: "POST",

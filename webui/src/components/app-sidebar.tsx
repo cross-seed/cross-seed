@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useMatchRoute } from "@tanstack/react-router";
 import Logo from "@/assets/cross-seed.svg";
 import {
   useMutation,
@@ -123,8 +123,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { data: buildInfoResponse } = useSuspenseQuery(
     trpc.meta.getBuildInfo.queryOptions(),
   );
+  const matchRoute = useMatchRoute();
+  const onHealthPage = !!matchRoute({ to: "/settings/health" });
   const { data: healthData } = useQuery({
-    ...trpc.health.get.queryOptions(),
+    ...trpc.health.get.queryOptions(
+      onHealthPage ? undefined : { includeDatabase: false },
+    ),
     refetchInterval: 60_000,
   });
   const healthStatus = healthData?.problems.some(

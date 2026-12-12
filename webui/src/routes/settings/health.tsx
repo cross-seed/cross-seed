@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -41,12 +41,22 @@ const severityIcon = {
 
 function HealthPage() {
   const trpc = useTRPC();
-  const {
-    data: { problems, diagnostics },
-    refetch,
-    isFetching,
-  } = useSuspenseQuery(trpc.health.get.queryOptions());
+  const { data, error, refetch, isFetching } = useQuery(
+    trpc.health.get.queryOptions(),
+  );
 
+  if (!data) {
+    return (
+      <Page breadcrumbs={["Diagnostics", "Health"]}>
+        {error ? (
+          <p role="alert">Could not load health checks. {error.message}</p>
+        ) : (
+          <p role="status">Checking services and database…</p>
+        )}
+      </Page>
+    );
+  }
+  const { problems, diagnostics } = data;
   const sortedProblems = [...problems].sort(
     (a, b) => severityOrder[a.severity] - severityOrder[b.severity],
   );
