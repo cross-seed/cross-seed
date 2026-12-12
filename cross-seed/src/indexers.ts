@@ -313,8 +313,7 @@ export async function collectIndexerProblems(): Promise<Problem[]> {
 		return problems;
 	}
 
-	const enabledIndexers = await getEnabledIndexers();
-	if (!enabledIndexers.length) {
+	if (!indexers.some((indexer) => indexer.enabled)) {
 		problems.push({
 			id: "indexer:none-enabled",
 			severity: "error",
@@ -328,6 +327,17 @@ export async function collectIndexerProblems(): Promise<Problem[]> {
 
 	for (const indexer of indexers) {
 		const name = indexerDisplayName(indexer.url, indexer.name);
+
+		if (!indexer.enabled) {
+			problems.push({
+				id: indexerProblemId("disabled", indexer.id),
+				severity: "info",
+				summary: `Indexer "${name}" is disabled.`,
+				details:
+					"Re-enable the indexer if you want cross-seed to include it in searches.",
+			});
+			continue;
+		}
 
 		if (!indexer.searchCap) {
 			problems.push({
@@ -359,16 +369,6 @@ export async function collectIndexerProblems(): Promise<Problem[]> {
 				summary: `Indexer "${name}" recently failed.`,
 				details:
 					"Check logs for the underlying error and verify the indexer configuration.",
-			});
-		}
-
-		if (!indexer.enabled) {
-			problems.push({
-				id: indexerProblemId("disabled", indexer.id),
-				severity: "info",
-				summary: `Indexer "${name}" is disabled.`,
-				details:
-					"Re-enable the indexer if you want cross-seed to include it in searches.",
 			});
 		}
 	}

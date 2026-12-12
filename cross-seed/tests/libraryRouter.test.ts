@@ -56,6 +56,75 @@ describe.sequential("library router", () => {
 		await env.db.destroy();
 	});
 
+	it("separates disabled indexers from failures and retries", async () => {
+		const { collectIndexerProblems, IndexerStatus } =
+			await import("../src/indexers.js");
+		const { insertIndexer } =
+			await import("../src/services/indexerService.js");
+		const { stats } = createCaller(env);
+		await expect(stats.getOverview()).resolves.toMatchObject({
+			totalIndexers: 0,
+			enabledIndexers: 0,
+			disabledIndexers: 0,
+			unhealthyIndexers: 0,
+		});
+		const disabled = await insertIndexer({
+			url: "https://disabled.example/api",
+			apikey: "example",
+			enabled: false,
+		});
+		await env.db("indexer").where({ id: disabled.id }).update({
+			search_cap: false,
+			status: IndexerStatus.UNKNOWN_ERROR,
+		});
+		await expect(stats.getOverview()).resolves.toMatchObject({
+			totalIndexers: 1,
+			enabledIndexers: 0,
+			disabledIndexers: 1,
+			healthyIndexers: 0,
+			unhealthyIndexers: 0,
+		});
+		expect((await collectIndexerProblems()).map((p) => p.id)).toEqual([
+			"indexer:none-enabled",
+			`indexer:disabled:${disabled.id}`,
+		]);
+
+		const limited = await insertIndexer({
+			url: "https://limited.example/api",
+			apikey: "example",
+			enabled: true,
+		});
+		await env
+			.db("indexer")
+			.where({ id: limited.id })
+			.update({
+				search_cap: true,
+				status: IndexerStatus.RATE_LIMITED,
+				retry_after: Date.now() + 60_000,
+			});
+		await expect(stats.getOverview()).resolves.toMatchObject({
+			totalIndexers: 2,
+			enabledIndexers: 1,
+			disabledIndexers: 1,
+			healthyIndexers: 0,
+			unhealthyIndexers: 1,
+			allIndexersHealthy: false,
+		});
+		expect((await collectIndexerProblems()).map((p) => p.id)).toEqual([
+			`indexer:disabled:${disabled.id}`,
+			`indexer:rate-limited:${limited.id}`,
+		]);
+		await env
+			.db("indexer")
+			.where({ enabled: true })
+			.update({ retry_after: 1 });
+		await expect(stats.getOverview()).resolves.toMatchObject({
+			healthyIndexers: 1,
+			unhealthyIndexers: 0,
+			allIndexersHealthy: true,
+		});
+	});
+
 	it("lists active inventory items with optional file details", async () => {
 		const dataSourceKey =
 			env.inventory.createDataLibrarySourceKey("/media/show");

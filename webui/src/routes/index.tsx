@@ -21,24 +21,35 @@ function Home() {
   const conversionGridCols = showMatchesPerQuery
     ? "lg:grid-cols-4"
     : "lg:grid-cols-3";
-  const indexerHealthTitle =
-    statsData.totalIndexers === 0
-      ? "Indexer Setup"
-      : statsData.allIndexersHealthy
-        ? "Indexer Health"
-        : "Unhealthy Indexers";
-  const indexerHealthValue =
-    statsData.totalIndexers === 0
-      ? "None"
-      : statsData.allIndexersHealthy
-        ? `All ${statsData.totalIndexers.toLocaleString()}`
-        : statsData.unhealthyIndexers.toLocaleString();
-  const indexerHealthDescription =
-    statsData.totalIndexers === 0
-      ? "Add an indexer to enable searches"
-      : statsData.allIndexersHealthy
-        ? "Indexers are all reporting healthy"
-        : `${statsData.unhealthyIndexers.toLocaleString()} of ${statsData.totalIndexers.toLocaleString()} indexers need attention`;
+  const {
+    totalIndexers,
+    enabledIndexers,
+    disabledIndexers,
+    healthyIndexers,
+    unhealthyIndexers,
+  } = statsData;
+  const indexerHealth = enabledIndexers
+    ? {
+        title: "Indexer Health",
+        value: `${healthyIndexers.toLocaleString()} of ${enabledIndexers.toLocaleString()} healthy`,
+        description: [
+          unhealthyIndexers
+            ? `${unhealthyIndexers.toLocaleString()} ${unhealthyIndexers === 1 ? "needs" : "need"} attention`
+            : "All enabled indexers are healthy",
+          disabledIndexers
+            ? `${disabledIndexers.toLocaleString()} disabled`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      }
+    : {
+        title: "Indexer Setup",
+        value: totalIndexers ? "All disabled" : "None",
+        description: totalIndexers
+          ? "Enable an indexer in Settings → Trackers"
+          : "Add an indexer in Settings → Trackers",
+      };
 
   return (
     <Page breadcrumbs={["Dashboard"]}>
@@ -103,11 +114,7 @@ function Home() {
             />
           </div>
           <div className="grid gap-4 md:grid-cols-2">
-            <StatCard
-              title={indexerHealthTitle}
-              value={indexerHealthValue}
-              description={indexerHealthDescription}
-            />
+            <StatCard {...indexerHealth} />
             <StatCard
               title="Recent Activity"
               value={statsData.recentMatches.toLocaleString()}

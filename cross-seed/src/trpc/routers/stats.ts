@@ -9,7 +9,7 @@ export const statsRouter = router({
 			indexedResult,
 			searcheeResult,
 			searcheeNames,
-			totalIndexerResult,
+			indexerCounts,
 			healthyIndexerResult,
 			timestampResult,
 			decisionsByType,
@@ -22,7 +22,10 @@ export const statsRouter = router({
 				.first(),
 			db("searchee").count({ count: "*" }).first(),
 			db("searchee").select("name"),
-			db("indexer").count({ count: "*" }).first(),
+			db("indexer")
+				.count({ total: "*" })
+				.sum({ enabled: "enabled" })
+				.first(),
 			db("indexer")
 				.where({ enabled: true, search_cap: true })
 				.where((qb) => {
@@ -100,16 +103,24 @@ export const statsRouter = router({
 			snatchCount > 0
 				? (wastedSnatchCount / snatchCount).toFixed(3)
 				: "0";
-		const totalIndexers = Number(totalIndexerResult?.count || 0);
+		const totalIndexers = Number(indexerCounts?.total ?? 0);
+		const enabledIndexers = Number(indexerCounts?.enabled ?? 0);
+		const disabledIndexers = totalIndexers - enabledIndexers;
 		const healthyIndexers = Number(healthyIndexerResult?.count || 0);
-		const unhealthyIndexers = Math.max(totalIndexers - healthyIndexers, 0);
-		const allIndexersHealthy = unhealthyIndexers === 0;
+		const unhealthyIndexers = Math.max(
+			enabledIndexers - healthyIndexers,
+			0,
+		);
+		const allIndexersHealthy =
+			enabledIndexers > 0 && unhealthyIndexers === 0;
 
 		return {
 			indexedItems: Number(indexedResult?.count ?? 0),
 			totalSearchees,
 			totalMatches,
 			totalIndexers,
+			enabledIndexers,
+			disabledIndexers,
 			healthyIndexers,
 			recentMatches: recentMatches?.count || 0,
 			matchRate: parseFloat(matchRate),
