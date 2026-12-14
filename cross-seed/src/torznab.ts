@@ -105,7 +105,7 @@ type TorznabCaps = {
 };
 
 interface TorznabResult {
-	guid: [string];
+	guid: [string | { _: string }];
 	title: [string];
 	prowlarrindexer?: [{ _: string }];
 	jackettindexer?: [{ _: string }];
@@ -128,7 +128,7 @@ export type CachedSearch = {
 	ids?: ExternalIds;
 };
 
-function parseTorznabResults(
+export function parseTorznabResults(
 	xml: TorznabResults,
 	indexerId: number,
 ): CandidateWithIndexerId[] {
@@ -138,7 +138,7 @@ function parseTorznabResults(
 	}
 
 	return items.map((item) => ({
-		guid: item.guid[0],
+		guid: typeof item.guid[0] === "string" ? item.guid[0] : item.guid[0]._,
 		name: item.title[0],
 		tracker: (
 			item?.prowlarrindexer?.[0]?._ ??
