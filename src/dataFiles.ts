@@ -1,4 +1,3 @@
-import { FSWatcher, watch } from "fs";
 import { readdir, readFile, stat } from "fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "path";
 import {
@@ -6,6 +5,7 @@ import {
 	LEVENSHTEIN_DIVISOR,
 	VIDEO_EXTENSIONS,
 } from "./constants.js";
+import { DataDirWatcher, watchDataDir } from "./dataDirWatcher.js";
 import { db } from "./db.js";
 import { logger } from "./logger.js";
 import { getRuntimeConfig } from "./runtimeConfig.js";
@@ -36,21 +36,50 @@ interface DataEntry {
 	path: string;
 }
 
-const watchers: Map<string, FSWatcher> = new Map();
+const WATCHER_RETRY_MS = 5_000;
+const watchers: Map<string, DataDirWatcher> = new Map();
 const modifiedPaths: Map<string, Set<string>> = new Map();
 
-function createWatcher(dataDir: string): FSWatcher {
-	return watch(dataDir, { recursive: true, persistent: false }, (_, f) => {
+async function createWatcher(
+	dataDir: string,
+	recovering = false,
+): Promise<void> {
+	const watcher = watchDataDir(dataDir, (f) => {
 		if (!f) return;
 		const fullPath = resolve(join(dataDir, f));
 		if (fullPath === resolve(dataDir)) return;
 		modifiedPaths.get(dataDir)!.add(fullPath);
-	}).on("error", (e) => {
+	});
+	watchers.set(dataDir, watcher);
+	watcher.on("error", (e: Error) => {
+		if (watchers.get(dataDir) !== watcher) return;
+		watchers.delete(dataDir);
 		logger.error(`Restarting watcher for dataDir ${dataDir}: ${e.message}`);
 		logger.debug(e);
-		watchers.get(dataDir)!.close();
-		watchers.set(dataDir, createWatcher(dataDir));
+		void watcher.close();
+		// Delayed so a folder that stays unreadable cannot cause a tight loop.
+		setTimeout(
+			() => void createWatcher(dataDir, true),
+			WATCHER_RETRY_MS,
+		).unref();
 	});
+	try {
+		await watcher.ready;
+		if (!recovering) return;
+		// Changes made while the watcher was down were not reported.
+		const modified = modifiedPaths.get(dataDir)!;
+		for (const entry of await readdir(dataDir)) {
+			for (const path of await findPotentialNestedRoots(
+				join(dataDir, entry),
+				getRuntimeConfig().maxDataDepth,
+			)) {
+				modified.add(path);
+			}
+		}
+	} catch (e) {
+		// Watcher failures are retried by the error listener above.
+		logger.debug(e);
+	}
 }
 
 export async function indexDataDirs(options: {
@@ -63,7 +92,7 @@ export async function indexDataDirs(options: {
 		logger.info("Indexing dataDirs for reverse lookup...");
 		for (const dataDir of dataDirs) {
 			modifiedPaths.set(dataDir, new Set());
-			watchers.set(dataDir, createWatcher(dataDir));
+			await createWatcher(dataDir);
 		}
 		const searcheePaths = await findSearcheesFromAllDataDirs();
 		const maxUserWatchesPath = "/proc/sys/fs/inotify/max_user_watches";
