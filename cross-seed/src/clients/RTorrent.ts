@@ -3,7 +3,6 @@ import { readdir, stat } from "fs/promises";
 import { basename, dirname, join, resolve, sep } from "path";
 import { inspect } from "util";
 import ms from "ms";
-import xmlrpc from "xmlrpc";
 import { humanReadableSize } from "@cross-seed/shared/utils";
 import {
 	DecisionAnyMatch,
@@ -38,6 +37,7 @@ import {
 	wait,
 } from "../utils.js";
 import { createScgiClient, parseScgiUrl, type RpcTransport } from "./scgi.js";
+import { createHttpRpcClient } from "./httpRpc.js";
 import {
 	shouldResumeFromNonRelevantFiles,
 	clientSearcheeModified,
@@ -150,18 +150,12 @@ export default class RTorrent implements TorrentClient {
 			),
 		);
 
-		const clientCreator =
-			new URL(href).protocol === "https:"
-				? xmlrpc.createSecureClient
-				: xmlrpc.createClient;
-
 		const shouldUseAuth = Boolean(username && password);
 
-		this.client = clientCreator({
+		this.client = createHttpRpcClient({
 			url: href,
-			basic_auth: shouldUseAuth
-				? { user: username, pass: password }
-				: undefined,
+			username: shouldUseAuth ? username : undefined,
+			password: shouldUseAuth ? password : undefined,
 			headers: {
 				"User-Agent": USER_AGENT,
 			},
