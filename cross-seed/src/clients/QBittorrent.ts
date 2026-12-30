@@ -30,7 +30,6 @@ import {
 import {
 	errorMessage,
 	extractCredentialsFromUrl,
-	extractInt,
 	getLogString,
 	getPathParts,
 	sanitizeInfoHash,
@@ -192,12 +191,13 @@ class TorrentAddRejectedError extends CrossSeedError {
 }
 
 export default class QBittorrent implements TorrentClient {
-	cookie: string;
+	cookie?: string;
 	url: { username: string; password: string; href: string };
-	version: string;
-	versionMajor: number;
-	versionMinor: number;
-	versionPatch: number;
+	private versionLookup?: Promise<{
+		version: string;
+		major: number;
+		minor: number;
+	}>;
 	readonly clientHost: string;
 	readonly clientPriority: number;
 	readonly clientType = Label.QBITTORRENT;
@@ -222,6 +222,15 @@ export default class QBittorrent implements TorrentClient {
 	}
 
 	async login(): Promise<void> {
+		await this.authenticate();
+		const { version } = await this.ensureVersion();
+		logger.info({
+			label: this.label,
+			message: `Logged in to ${version} successfully${this.readonly ? " (readonly)" : ""}`,
+		});
+	}
+
+	private async authenticate(): Promise<void> {
 		let response: Response;
 		const { href, username, password } = this.url;
 		try {
@@ -243,41 +252,43 @@ export default class QBittorrent implements TorrentClient {
 			);
 		}
 
-		this.cookie = response.headers.getSetCookie()[0];
-		if (!this.cookie) {
+		if (!this.handleResponseHeaders(response.headers)) {
 			throw new CrossSeedError(
 				`qBittorrent login failed: Invalid username or password`,
 			);
 		}
-		const version = await this.request(
-			"/app/version",
-			"",
-			X_WWW_FORM_URLENCODED,
+	}
+
+	private ensureVersion() {
+		this.versionLookup ??= this.fetchVersion().catch((error: unknown) => {
+			this.versionLookup = undefined;
+			throw error;
+		});
+		return this.versionLookup;
+	}
+
+	private async fetchVersion() {
+		const version = (
+			await this.request("/app/version", "", X_WWW_FORM_URLENCODED)
+		)?.trim();
+		const parts = version?.match(
+			/^v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?:(?:alpha|beta|rc)\d*|[-+][\w.+-]+)?$/i,
 		);
-		if (!version) {
+		if (!version || !parts) {
 			throw new CrossSeedError(
-				`qBittorrent login failed: Unable to retrieve version`,
+				"qBittorrent: Unable to retrieve version from /app/version (expected a valid version)",
 			);
 		}
-		this.version = version;
-		this.versionMajor = extractInt(this.version);
-		this.versionMinor = extractInt(this.version.split(".")[1]);
-		this.versionPatch = extractInt(this.version.split(".")[2]);
+		const [major, minor, patch] = parts.slice(1).map(Number);
 		if (
-			this.versionMajor < 4 ||
-			(this.versionMajor === 4 && this.versionMinor < 3) ||
-			(this.versionMajor === 4 &&
-				this.versionMinor === 3 &&
-				this.versionPatch < 1)
+			major < 4 ||
+			(major === 4 && (minor < 3 || (minor === 3 && patch < 1)))
 		) {
 			throw new CrossSeedError(
-				`qBittorrent minimum supported version is v4.3.1, current version is ${this.version}`,
+				`qBittorrent minimum supported version is v4.3.1, current version is ${version}`,
 			);
 		}
-		logger.info({
-			label: this.label,
-			message: `Logged in to ${this.version} successfully${this.readonly ? " (readonly)" : ""}`,
-		});
+		return { version, major, minor };
 	}
 
 	async validateConfig(): Promise<void> {
@@ -327,10 +338,11 @@ export default class QBittorrent implements TorrentClient {
 					label: this.label,
 					message: `Making request (${retries - i}) to ${path} with body ${bodyStr}`,
 				});
+				const requestCookie = this.cookie;
 				const response = await fetch(`${this.url.href}${path}`, {
 					method: "POST",
 					headers: {
-						Cookie: this.cookie,
+						...(requestCookie ? { Cookie: requestCookie } : {}),
 						"User-Agent": USER_AGENT,
 						...headers,
 					},
@@ -349,7 +361,8 @@ export default class QBittorrent implements TorrentClient {
 						label: this.label,
 						message: `Received 403 from API, re-authenticating and retrying (${retries - i} retries left)`,
 					});
-					await this.login();
+					if (this.cookie === requestCookie)
+						await this.authenticate();
 					await wait(
 						Math.min(ms("1 second") * 2 ** i, ms("10 seconds")),
 					);
@@ -371,6 +384,10 @@ export default class QBittorrent implements TorrentClient {
 						Math.min(ms("1 second") * 2 ** i, ms("10 seconds")),
 					);
 					continue;
+				}
+				if (path === "/app/version" && !response.ok) return undefined;
+				if (response.ok && this.cookie === requestCookie) {
+					this.handleResponseHeaders(response.headers);
 				}
 				// reading the body is part of the same try/catch: a socket
 				// can close mid-stream after fetch() has already resolved
@@ -401,6 +418,16 @@ export default class QBittorrent implements TorrentClient {
 			}
 		}
 		return undefined;
+	}
+
+	private handleResponseHeaders(headers: Headers): boolean {
+		const cookie = headers
+			.getSetCookie()
+			.map((value) => value.split(";", 1)[0].trim())
+			.find((value) => /^(?:SID|QBT_SID_\d+)=[\w+/=-]+$/.test(value));
+		if (!cookie) return false;
+		this.cookie = cookie;
+		return true;
 	}
 
 	async getPreferences(): Promise<Preferences> {
@@ -568,9 +595,10 @@ export default class QBittorrent implements TorrentClient {
 	}
 
 	async recheckTorrent(infoHash: string): Promise<void> {
+		const { major } = await this.ensureVersion();
 		// Pause first as it may resume after recheck automatically
 		await this.request(
-			`/torrents/${this.versionMajor >= 5 ? "stop" : "pause"}`,
+			`/torrents/${major >= 5 ? "stop" : "pause"}`,
 			`hashes=${infoHash}`,
 			X_WWW_FORM_URLENCODED,
 		);
@@ -1090,12 +1118,13 @@ export default class QBittorrent implements TorrentClient {
 					return;
 				}
 			}
+			const { major } = await this.ensureVersion();
 			logger.info({
 				label: this.label,
 				message: `Resuming ${torrentLog}: ${humanReadableSize(torrentInfo.amount_left, { binary: true })} remaining`,
 			});
 			await this.request(
-				`/torrents/${this.versionMajor >= 5 ? "start" : "resume"}`,
+				`/torrents/${major >= 5 ? "start" : "resume"}`,
 				`hashes=${infoHash}`,
 				X_WWW_FORM_URLENCODED,
 			);
@@ -1158,6 +1187,8 @@ export default class QBittorrent implements TorrentClient {
 			});
 			const toRecheck = shouldRecheck(newTorrent, decision);
 
+			const { major, minor } = await this.ensureVersion();
+
 			// ---------------------- Building form data ----------------------
 			const formData = new FormData();
 			formData.append("torrents", buffer, filename);
@@ -1189,11 +1220,11 @@ export default class QBittorrent implements TorrentClient {
 				),
 			);
 			formData.append(
-				skipRecheckField(this.versionMajor, this.versionMinor),
+				skipRecheckField(major, minor),
 				(!toRecheck).toString(),
 			);
 			formData.append(
-				this.versionMajor >= 5 ? "stopped" : "paused",
+				major >= 5 ? "stopped" : "paused",
 				toRecheck.toString(),
 			);
 			// for some reason the parser parses the last kv pair incorrectly

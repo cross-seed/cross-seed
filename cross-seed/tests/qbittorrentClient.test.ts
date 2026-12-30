@@ -16,11 +16,11 @@ function brokenBodyResponse(status = 200): Response {
 	return new Response(body, { status });
 }
 
-describe("QBittorrent request retries", () => {
-	beforeAll(() => {
-		initializeLogger({ verbose: false });
-	});
+beforeAll(() => {
+	initializeLogger({ verbose: false });
+});
 
+describe("QBittorrent request retries", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 	});
@@ -49,7 +49,6 @@ describe("QBittorrent request retries", () => {
 
 		await expect(client.login()).resolves.toBeUndefined();
 
-		expect(client.version).toBe("4.6.0");
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
@@ -79,4 +78,122 @@ describe("QBittorrent request retries", () => {
 			"Unable to retrieve version",
 		);
 	}, 15_000);
+});
+
+describe("QBittorrent version discovery", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	});
+
+	function client() {
+		return new QBittorrent(
+			"http://localhost:8282/proxy/test-path",
+			"test-client",
+			0,
+			false,
+		);
+	}
+
+	it("shares version discovery between concurrent operations and caches it for the adapter", async () => {
+		let resolveVersion!: (response: Response) => void;
+		const version = new Promise<Response>((resolve) => {
+			resolveVersion = resolve;
+		});
+		const fetchMock = vi.fn((url: string) =>
+			url.endsWith("/app/version")
+				? version
+				: Promise.resolve(new Response(null, { status: 204 })),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const qb = client();
+		const pending = Promise.all([
+			qb.recheckTorrent("first"),
+			qb.recheckTorrent("second"),
+		]);
+
+		expect(
+			fetchMock.mock.calls.map(([url]) => url.split("/api/v2")[1]),
+		).toEqual(["/app/version"]);
+		resolveVersion(new Response("v5.3.1"));
+		await pending;
+		await qb.recheckTorrent("third");
+
+		expect(
+			fetchMock.mock.calls.map(([url]) => url.split("/api/v2")[1]),
+		).toEqual([
+			"/app/version",
+			"/torrents/stop",
+			"/torrents/stop",
+			"/torrents/recheck",
+			"/torrents/recheck",
+			"/torrents/stop",
+			"/torrents/recheck",
+		]);
+	});
+
+	it.each([
+		[404, "v5.3.1"],
+		[200, ""],
+		[200, "v5.3.1 invalid"],
+	])(
+		"rejects an unusable version response (%i, %j) and lets a later operation retry",
+		async (status, body) => {
+			const fetchMock = vi
+				.fn<(url: string) => Promise<Response>>()
+				.mockResolvedValueOnce(new Response(body, { status }))
+				.mockResolvedValueOnce(new Response("v4.6.0"))
+				.mockImplementation(() =>
+					Promise.resolve(new Response(null, { status: 204 })),
+				);
+			vi.stubGlobal("fetch", fetchMock);
+			const qb = client();
+
+			await expect(qb.recheckTorrent("first")).rejects.toThrow(
+				"Unable to retrieve version from /app/version",
+			);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			await qb.recheckTorrent("second");
+			expect(
+				fetchMock.mock.calls.map(([url]) => url.split("/api/v2")[1]),
+			).toEqual([
+				"/app/version",
+				"/app/version",
+				"/torrents/pause",
+				"/torrents/recheck",
+			]);
+		},
+	);
+
+	it("recovers a forbidden version request without recursively discovering the version", async () => {
+		vi.useFakeTimers();
+		const fetchMock = vi
+			.fn<(url: string) => Promise<Response>>()
+			.mockResolvedValueOnce(new Response(null, { status: 403 }))
+			.mockResolvedValueOnce(
+				new Response(null, {
+					status: 204,
+					headers: { "Set-Cookie": "SID=renewed" },
+				}),
+			)
+			.mockResolvedValueOnce(new Response("v5.3.1"))
+			.mockImplementation(() =>
+				Promise.resolve(new Response(null, { status: 204 })),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const pending = client().recheckTorrent("first");
+		await vi.runAllTimersAsync();
+		await pending;
+
+		expect(
+			fetchMock.mock.calls.map(([url]) => url.split("/api/v2")[1]),
+		).toEqual([
+			"/app/version",
+			"/auth/login",
+			"/app/version",
+			"/torrents/stop",
+			"/torrents/recheck",
+		]);
+	});
 });

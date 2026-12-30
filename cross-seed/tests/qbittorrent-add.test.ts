@@ -47,6 +47,9 @@ function setup(add: () => Response | Promise<Response>, added = false) {
 	let polls = 0;
 	const fetchMock = vi.fn((url: string) => {
 		const endpoint = new URL(url).pathname;
+		if (endpoint.endsWith("/app/version")) {
+			return Promise.resolve(new Response("v5.3.1"));
+		}
 		if (endpoint.endsWith("/torrents/add")) {
 			addAttempts++;
 			return Promise.resolve().then(add);
@@ -69,8 +72,6 @@ function setup(add: () => Response | Promise<Response>, added = false) {
 		false,
 	);
 	qb.cookie = "SID=test";
-	qb.versionMajor = 5;
-	qb.versionMinor = 3;
 	return {
 		async inject() {
 			const pending = qb.inject(
