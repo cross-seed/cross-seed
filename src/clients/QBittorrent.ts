@@ -176,7 +176,7 @@ interface CategoryInfo {
 }
 
 export default class QBittorrent implements TorrentClient {
-	cookie: string;
+	cookie?: string;
 	url: { username: string; password: string; href: string };
 	version: string;
 	versionMajor: number;
@@ -225,8 +225,7 @@ export default class QBittorrent implements TorrentClient {
 			);
 		}
 
-		this.cookie = response.headers.getSetCookie()[0];
-		if (!this.cookie) {
+		if (!this.handleResponseHeaders(response.headers)) {
 			throw new CrossSeedError(
 				`qBittorrent login failed: Invalid username or password`,
 			);
@@ -311,10 +310,11 @@ export default class QBittorrent implements TorrentClient {
 					label: this.label,
 					message: `Making request (${retries - i}) to ${path} with body ${bodyStr}`,
 				});
+				const requestCookie = this.cookie;
 				response = await fetch(`${this.url.href}${path}`, {
 					method: "POST",
 					headers: {
-						Cookie: this.cookie,
+						...(requestCookie ? { Cookie: requestCookie } : {}),
 						"User-Agent": USER_AGENT,
 						...headers,
 					},
@@ -356,6 +356,9 @@ export default class QBittorrent implements TorrentClient {
 					);
 					continue;
 				}
+				if (response.ok && this.cookie === requestCookie) {
+					this.handleResponseHeaders(response.headers);
+				}
 				break;
 			} catch (e) {
 				if (i >= retries) {
@@ -375,6 +378,16 @@ export default class QBittorrent implements TorrentClient {
 			}
 		}
 		return response?.text();
+	}
+
+	private handleResponseHeaders(headers: Headers): boolean {
+		const cookie = headers
+			.getSetCookie()
+			.map((value) => value.split(";", 1)[0].trim())
+			.find((value) => /^(?:SID|QBT_SID_\d+)=[\w+/=-]+$/.test(value));
+		if (!cookie) return false;
+		this.cookie = cookie;
+		return true;
 	}
 
 	async getPreferences(): Promise<Preferences> {
