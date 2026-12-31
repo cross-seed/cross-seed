@@ -111,6 +111,7 @@ interface TorznabResult {
 	jackettindexer?: [{ _: string }];
 	indexer?: [{ _: string }];
 	link: [string];
+	enclosure?: { $?: { url?: string; type?: string } }[];
 	size: [string];
 	pubDate: [string];
 }
@@ -128,7 +129,20 @@ export type CachedSearch = {
 	ids?: ExternalIds;
 };
 
-function parseTorznabResults(
+/**
+ * Torznab puts the .torrent URL in <enclosure>, while <link> may be a web page.
+ * Magnet enclosures are skipped since they can't be snatched.
+ */
+function getDownloadLink(item: TorznabResult): string {
+	const enclosure = item.enclosure?.find(
+		({ $ }) =>
+			$?.type?.startsWith("application/x-bittorrent") &&
+			/^https?:/i.test($.url ?? ""),
+	);
+	return enclosure?.$?.url ?? item.link[0];
+}
+
+export function parseTorznabResults(
 	xml: TorznabResults,
 	indexerId: number,
 ): CandidateWithIndexerId[] {
@@ -146,7 +160,7 @@ function parseTorznabResults(
 			item?.indexer?.[0]?._ ??
 			UNKNOWN_TRACKER
 		).trim(),
-		link: item.link[0],
+		link: getDownloadLink(item),
 		size: Number(item.size[0]),
 		pubDate: new Date(item.pubDate[0]).getTime(),
 		indexerId,
